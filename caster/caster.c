@@ -662,6 +662,10 @@ static int caster_reload_listeners(struct caster_state *this,
 				if (recycled_listener->tls && !config->tls) {
 					recycled_listener->tls = 0;
 					SSL_CTX_free(recycled_listener->ssl_server_ctx);
+					recycled_listener->ssl_server_ctx = NULL;
+				} else if (config->tls) {
+					/* TLS was just enabled, or is still enabled with new certificates */
+					recycled_listener->tls = 1;
 				}
 				logfmt(&this->flog, LOG_INFO, "Reusing listener %s", ip_str_port(&sin, ip, sizeof ip));
 				new_listeners[nlisteners++] = recycled_listener;
