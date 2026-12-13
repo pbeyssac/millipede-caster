@@ -650,7 +650,7 @@ static int test_msm7_msm4() {
 			printf("FAIL on %d: unable to convert\n", tl->type7);
 		} else if (p->datalen != tl->len4) {
 			fail++;
-			printf("FAIL on %d: bad length %ld expected %d\n", tl->type7, p->datalen, tl->type7);
+			printf("FAIL on %d: bad length %ld expected %d\n", tl->type7, (long)p->datalen, tl->type7);
 		} else if (memcmp(p->data, tl->data4, tl->len4)) {
 			fail++;
 			printf("FAIL on %d: bad conversion\n", tl->type7);

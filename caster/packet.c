@@ -3,12 +3,15 @@
 #include "caster.h"
 #include "packet.h"
 #include "ntrip_common.h"
+#include "ntripws.h"
 
 struct packet *packet_new(size_t len_raw) {
+	assert(len_raw <= UINT32_MAX);
 	struct packet *this = (struct packet *)malloc(sizeof(struct packet) + len_raw);
 	if (this == NULL)
 		return NULL;
 	this->datalen = len_raw;
+	ntripws_packet_header(this->wshdr, len_raw);
 	REFCNT_INIT(this);
 	this->rtcm_state = PACKET_RAW;
 	return this;
