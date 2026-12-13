@@ -1,0 +1,18 @@
+listen:
+  - port:		2115
+    ip:			::1
+  - port:		2116
+    ip:			::1
+
+host_auth_file:		host.auth
+source_auth_file:	source.auth
+sourcetable_file:	sourcetable.dat
+access_log:		../test-access.log
+log:			../test-caster.log
+
+ntripsrv_default_write_timeout:	10
+ntripsrv_default_read_timeout:	10
+idle_max_delay:			10
+
+log_level:		EDEBUG
+admin_user:		admin

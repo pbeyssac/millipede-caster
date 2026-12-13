@@ -170,6 +170,10 @@ if [ "$excode" != 0 ]; then exit $excode; fi
 rm -f test-caster.log test-access.log
 mkdir ${TMP} errs logs cores 2>/dev/null
 
+# Self-signed certificate for the TLS tests, never stored in the repository.
+openssl req -x509 -newkey rsa:2048 -nodes -keyout ${TMP}/tls-key.pem -out ${TMP}/tls-cert.pem \
+	-subj /CN=localhost -days 2 >/dev/null 2>&1
+
 totalfail=0
 for caster_args in "${CASTER_ARGS1}" "${CASTER_ARGS2}"; do
     for type in helgrind memcheck normal; do
@@ -218,6 +222,11 @@ for caster_args in "${CASTER_ARGS1}" "${CASTER_ARGS2}"; do
 	cp -pf testconfig/caster9a.yaml testconfig/caster9.yaml
 	start ${type} ${caster_args} -c testconfig/caster9.yaml
 	run ${type} ${PID} test-syncer-node-reload.py
+
+	cp -pf testconfig/caster12a.yaml testconfig/caster12.yaml
+	start ${type} ${caster_args} -c testconfig/caster12.yaml
+	chmod 644 testconfig/caster12.yaml
+	run ${type} ${PID} test-tls-reload.py
 
     done
     echo FAILS $nfail
