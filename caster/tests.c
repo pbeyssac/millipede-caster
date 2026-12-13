@@ -13,6 +13,7 @@
 #include "json.h"
 #include "livesource.h"
 #include "log.h"
+#include "ntripws.h"
 #include "rtcm.h"
 #include "syncer.h"
 #include "util.h"
@@ -1070,6 +1071,134 @@ static int test_json_get_authentication() {
 	return fail;
 }
 
+
+static int ws_check(int ok, const char *what) {
+	if (ok) {
+		putchar('.');
+		return 0;
+	}
+	printf("\nFAIL: %s\n", what);
+	return 1;
+}
+
+static int test_ntripws() {
+	int fail = 0;
+	puts("ntripws");
+
+	/* RFC 6455 section 1.3 example */
+	char *accept = ntripws_accept_key("dGhlIHNhbXBsZSBub25jZQ==");
+	fail += ws_check(accept && !strcmp(accept, "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="), "accept key");
+	strfree(accept);
+
+	fail += ws_check(ntripws_key_valid("dGhlIHNhbXBsZSBub25jZQ=="), "key valid");
+	fail += ws_check(!ntripws_key_valid("dGhlIHNhbXBsZSBub25jZQ="), "key too short");
+	fail += ws_check(!ntripws_key_valid("dGhlIHNhbXBsZSBub25jZQ==="), "key too long");
+	fail += ws_check(!ntripws_key_valid("dGhlIHNhbXBsZSBub25j!Q=="), "key bad char");
+	fail += ws_check(!ntripws_key_valid("dGhlIHNhbXBsZSBub25jZR=="), "key bad last char");
+	fail += ws_check(!ntripws_key_valid(""), "key empty");
+
+	fail += ws_check(ntripws_token_match("keep-alive, Upgrade", "upgrade"), "token second");
+	fail += ws_check(ntripws_token_match("UPGRADE", "upgrade"), "token case");
+	fail += ws_check(ntripws_token_match("  ntrip ,other", "ntrip"), "token spaces");
+	fail += ws_check(!ntripws_token_match("upgrader", "upgrade"), "token prefix");
+	fail += ws_check(!ntripws_token_match("", "upgrade"), "token empty");
+
+	/* Server frame headers */
+	unsigned char h[4];
+	size_t lens[] = { 0, 1, 125, 126, 1029, 65535 };
+	for (int i = 0; i < sizeof lens/sizeof *lens; i++) {
+		memset(h, 0xaa, sizeof h);
+		ntripws_packet_header(h, lens[i]);
+		size_t hl = ntripws_header_len(lens[i]);
+		unsigned char *p = h + 4 - hl;
+		int ok = p[0] == 0x82;
+		if (lens[i] < 126)
+			ok = ok && hl == 2 && p[1] == lens[i];
+		else
+			ok = ok && hl == 4 && p[1] == 126 && (p[2] << 8 | p[3]) == lens[i];
+		fail += ws_check(ok, "packet header");
+	}
+	fail += ws_check(ntripws_header_len(65536) == 0, "header too large");
+
+	/* Client frame headers */
+	struct ntripws_frame f;
+	unsigned short code;
+	unsigned char t1[] = { 0x81, 0x85, 1, 2, 3, 4 };			// text, 5 bytes
+	unsigned char t2[] = { 0x82, 0xfe, 0x01, 0xf0, 9, 8, 7, 6 };		// binary, 496 bytes
+	unsigned char t3[] = { 0x89, 0x80, 0, 0, 0, 0 };			// ping, empty
+	for (int i = 0; i < sizeof t1; i++)
+		fail += ws_check(ntripws_parse_header(t1, i, &f, &code) == NTRIPWS_PARSE_NEED_MORE, "truncated t1");
+	fail += ws_check(ntripws_parse_header(t1, sizeof t1, &f, &code) == NTRIPWS_PARSE_OK
+		&& f.opcode == NTRIPWS_OP_TEXT && f.hdrlen == 6 && f.len == 5 && f.mask[3] == 4, "text");
+	for (int i = 2; i < sizeof t2; i++)
+		fail += ws_check(ntripws_parse_header(t2, i, &f, &code) == NTRIPWS_PARSE_NEED_MORE, "truncated t2");
+	fail += ws_check(ntripws_parse_header(t2, sizeof t2, &f, &code) == NTRIPWS_PARSE_OK
+		&& f.opcode == NTRIPWS_OP_BINARY && f.hdrlen == 8 && f.len == 496, "binary 16 bits");
+	fail += ws_check(ntripws_parse_header(t3, sizeof t3, &f, &code) == NTRIPWS_PARSE_OK
+		&& f.opcode == NTRIPWS_OP_PING && f.len == 0, "ping");
+
+	struct {
+		const char *what;
+		unsigned char b[14];
+		size_t n;
+		unsigned short code;
+	} bad[] = {
+		{ "not masked",		{ 0x81, 0x05 }, 2, 1002 },
+		{ "rsv1",		{ 0xc1, 0x85 }, 2, 1002 },
+		{ "rsv3",		{ 0x91, 0x85 }, 2, 1002 },
+		{ "opcode 3",		{ 0x83, 0x85 }, 2, 1002 },
+		{ "opcode 7",		{ 0x87, 0x85 }, 2, 1002 },
+		{ "opcode 11",		{ 0x8b, 0x80 }, 2, 1002 },
+		{ "opcode 15",		{ 0x8f, 0x80 }, 2, 1002 },
+		{ "fragmented ping",	{ 0x09, 0x80 }, 2, 1002 },
+		{ "control 126 bytes",	{ 0x89, 0xfe }, 2, 1002 },
+		{ "fragmented text",	{ 0x01, 0x85 }, 2, 1003 },
+		{ "continuation",	{ 0x80, 0x85 }, 2, 1003 },
+		{ "non minimal 16",	{ 0x81, 0xfe, 0, 100, 0, 0, 0, 0 }, 8, 1002 },
+		{ "non minimal 64",	{ 0x81, 0xff, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0 }, 14, 1002 },
+		{ "64 bits msb",	{ 0x81, 0xff, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, 14, 1002 },
+		{ "513 bytes",		{ 0x81, 0xfe, 0x02, 0x01, 0, 0, 0, 0 }, 8, 1009 },
+		{ "huge",		{ 0x82, 0xff, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0 }, 14, 1009 },
+	};
+	for (int i = 0; i < sizeof bad/sizeof *bad; i++) {
+		code = 0;
+		fail += ws_check(ntripws_parse_header(bad[i].b, bad[i].n, &f, &code) == NTRIPWS_PARSE_ERROR
+			&& code == bad[i].code, bad[i].what);
+	}
+	unsigned char t512[] = { 0x81, 0xfe, 0x02, 0x00, 0, 0, 0, 0 };
+	fail += ws_check(ntripws_parse_header(t512, sizeof t512, &f, &code) == NTRIPWS_PARSE_OK && f.len == 512, "512 bytes");
+
+	/* Unmasking, for all lengths and alignments */
+	unsigned char mask[4] = { 0x37, 0xfa, 0x21, 0x3d };
+	const char *plain = "Hello, world";
+	for (int n = 0; n <= 12; n++) {
+		unsigned char masked[16];
+		char out[16];
+		for (int i = 0; i < n; i++)
+			masked[i] = plain[i] ^ mask[i%4];
+		ntripws_unmask(out, masked, n, mask);
+		fail += ws_check(!memcmp(out, plain, n), "unmask");
+	}
+
+	fail += ws_check(ntripws_text_valid("$GNGGA,1,2*5A\r\n", 15), "text valid");
+	fail += ws_check(!ntripws_text_valid("a\001b", 3), "text control char");
+	fail += ws_check(!ntripws_text_valid("a\0b", 3), "text NUL");
+	fail += ws_check(!ntripws_text_valid("a\xc3\xa9", 3), "text non ASCII");
+	fail += ws_check(ntripws_text_valid("", 0), "text empty");
+
+	unsigned short good[] = { 1000, 1001, 1002, 1003, 1007, 1008, 1009, 1010, 1011, 3000, 4999 };
+	unsigned short badcodes[] = { 0, 999, 1004, 1005, 1006, 1012, 1015, 2999, 5000 };
+	for (int i = 0; i < sizeof good/sizeof *good; i++)
+		fail += ws_check(ntripws_close_code_valid(good[i]), "close code valid");
+	for (int i = 0; i < sizeof badcodes/sizeof *badcodes; i++)
+		fail += ws_check(!ntripws_close_code_valid(badcodes[i]), "close code invalid");
+
+	unsigned char ch[2];
+	fail += ws_check(ntripws_control_header(ch, NTRIPWS_OP_PONG, 7) == 2 && ch[0] == 0x8a && ch[1] == 7, "control header");
+	putchar('\n');
+	return fail;
+}
+
 int main(int argc, const char **argv) {
 	int fail = 0;
 	const char *test_dir;
@@ -1096,5 +1225,6 @@ int main(int argc, const char **argv) {
 	fail += test_prefix_table_empty(test_dir);
 	fail += test_livesource_convert_state();
 	fail += test_livesource_convert_type();
+	fail += test_ntripws();
 	return fail != 0;
 }

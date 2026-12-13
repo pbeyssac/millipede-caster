@@ -171,6 +171,12 @@ rm -f test-caster.log test-access.log
 mkdir ${TMP} errs logs cores 2>/dev/null
 
 totalfail=0
+
+# Unit tests, built with the caster
+../caster/tests testconfig >${TMP}/unit-tests.out 2>&1 || {
+	echo "${RED}FAIL: unit tests, see ${TMP}/unit-tests.out${NC}"
+	totalfail=`expr $totalfail + 1`
+}
 for caster_args in "${CASTER_ARGS1}" "${CASTER_ARGS2}"; do
     for type in helgrind memcheck normal; do
 	nfail=0
