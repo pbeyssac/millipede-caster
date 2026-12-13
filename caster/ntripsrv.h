@@ -13,6 +13,7 @@ enum check_password_result {
 
 void ntripsrv_redo_virtual_pos_limited(struct ntrip_state *st);
 void ntripsrv_redo_virtual_pos(struct ntrip_state *st);
+int ntripsrv_handle_gga(struct ntrip_state *st, const char *line);
 int ntripsrv_send_result_ok(struct ntrip_state *this, struct evbuffer *output, struct mime_content *m, struct evkeyvalq *opt_headers);
 int ntripsrv_send_stream_result_ok(struct ntrip_state *this, struct evbuffer *output, const char *mime_type, struct evkeyvalq *opt_headers);
 void ntripsrv_deferred_output(

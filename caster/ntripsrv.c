@@ -353,6 +353,24 @@ void ntripsrv_redo_virtual_pos(struct ntrip_state *st) {
 	dist_table_free(s);
 }
 
+/*
+ * Handle a GGA line sent by a client: record its position and schedule
+ * the recomputation of the nearest base.
+ *
+ * Returns 0 if the line is a valid GGA sentence, -1 otherwise.
+ *
+ * Required lock: ntrip_state
+ */
+int ntripsrv_handle_gga(struct ntrip_state *st, const char *line) {
+	pos_t pos;
+	if (parse_gga(line, &pos) < 0)
+		return -1;
+	st->last_pos = pos;
+	st->last_pos_valid = 1;
+	joblist_append_ntrip_locked(st->caster->joblist, st, &ntripsrv_redo_virtual_pos_limited);
+	return 0;
+}
+
 static int _handle_forwarded_header(struct ntrip_state *st, struct config *config, char *value) {
 	union sock realaddr;
 
@@ -804,12 +822,7 @@ void ntripsrv_readcb(struct bufferevent *bev, void *arg) {
 				st->received_bytes += len + 2;
 			if (!line)
 				break;
-			pos_t pos;
-			if (parse_gga(line, &pos) >= 0) {
-				st->last_pos = pos;
-				st->last_pos_valid = 1;
-				joblist_append_ntrip_locked(st->caster->joblist, st, &ntripsrv_redo_virtual_pos_limited);
-			} else
+			if (ntripsrv_handle_gga(st, line) < 0)
 				ntrip_log(st, LOG_DEBUG, "BAD GGA \"%s\", %zd bytes", line, len);
 		} else if (ntrip_get_state(st) == NTRIP_WAIT_CLIENT_CONTENT) {
 			int len;
