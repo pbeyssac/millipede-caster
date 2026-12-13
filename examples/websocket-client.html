@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<!--
+  Minimal NTRIP client over WebSocket for the Millipede caster.
+
+  Needs a caster listener configured with "websocket: true".
+  Served from a https:// page, the URL must be wss://.
+-->
+<html>
+<head>
+<meta charset="utf-8">
+<title>Millipede WebSocket NTRIP client</title>
+</head>
+<body>
+<h1>Millipede WebSocket NTRIP client</h1>
+
+<p>
+<input id="url" size="40" value="ws://localhost:2102/">
+<input id="mountpoint" size="12" placeholder="mountpoint">
+<button id="connect">Connect</button>
+<button id="disconnect" disabled>Disconnect</button>
+</p>
+<p>
+<input id="gga" size="60" placeholder="$GNGGA,... (for the NEAR mountpoints)">
+<button id="sendgga" disabled>Send GGA</button>
+</p>
+<pre id="status">Not connected</pre>
+
+<script>
+var ws = null, bytes = 0, messages = 0, types = {}, retry = 0, timer = null, ggatimer = null;
+var $ = function(id) { return document.getElementById(id); };
+
+function show() {
+	var t = Object.keys(types).sort().map(function(k) { return k + ": " + types[k]; });
+	$("status").textContent = (ws ? "Connected" : "Not connected") + "\n" +
+		messages + " messages, " + bytes + " bytes\nRTCM types: " + t.join(", ");
+}
+
+function connect() {
+	// A click on Connect replaces a pending automatic reconnection.
+	clearTimeout(timer);
+	var url = $("url").value.replace(/\/*$/, "/") + encodeURIComponent($("mountpoint").value);
+	bytes = messages = 0;
+	types = {};
+	// The "ntrip" subprotocol is optional: the caster accepts it but does not need it.
+	ws = new WebSocket(url, "ntrip");
+	// No second connection while this one is connecting or open.
+	$("connect").disabled = true;
+	$("disconnect").disabled = false;
+	// Each message is exactly one RTCM packet.
+	ws.binaryType = "arraybuffer";
+	ws.onopen = function() {
+		retry = 0;
+		$("sendgga").disabled = false;
+		// Send the position now if the field is filled: needed for the NEAR mountpoints,
+		// then regularly, as the nearest base is recomputed when the position changes.
+		sendgga();
+		ggatimer = setInterval(sendgga, 10000);
+	};
+	ws.onmessage = function(e) {
+		var b = new Uint8Array(e.data);
+		messages++;
+		bytes += b.length;
+		if (b.length > 5 && b[0] == 0xd3) {
+			// RTCM3 message type: 12 bits after the 24 bits frame header
+			var type = (b[3] << 4) | (b[4] >> 4);
+			types[type] = (types[type] || 0) + 1;
+		}
+		show();
+	};
+	ws.onclose = function() {
+		ws = null;
+		clearInterval(ggatimer);
+		$("connect").disabled = false;
+		// Disconnect stays available while a reconnection is pending, to stop it.
+		$("disconnect").disabled = (timer === null);
+		$("sendgga").disabled = true;
+		show();
+		// The caster closes the connection when the source goes away: reconnect with a growing delay.
+		if (timer !== null) {
+			retry = Math.min(retry + 1, 6);
+			timer = setTimeout(connect, 1000 * Math.pow(2, retry));
+		}
+	};
+}
+
+function sendgga() {
+	// One NMEA sentence per message, the end of line is optional.
+	if (ws && ws.readyState == WebSocket.OPEN && $("gga").value)
+		ws.send($("gga").value);
+}
+
+$("connect").onclick = function() { timer = 0; connect(); };
+$("disconnect").onclick = function() {
+	clearTimeout(timer);
+	timer = null;
+	if (ws)
+		ws.close();
+	else
+		$("disconnect").disabled = true;
+};
+$("sendgga").onclick = sendgga;
+</script>
+</body>
+</html>
