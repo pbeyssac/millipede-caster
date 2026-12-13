@@ -1201,6 +1201,23 @@ static int test_ntripws() {
 	unsigned char ch[2];
 	fail += ws_check(ntripws_control_header(ch, NTRIPWS_OP_PONG, 7) == 2 && ch[0] == 0x8a && ch[1] == 7, "control header");
 	putchar('\n');
+
+	fail += ws_check(ntripws_utf8_valid("", 0), "utf8: empty");
+	fail += ws_check(ntripws_utf8_valid("abc", 3), "utf8: ascii");
+	fail += ws_check(ntripws_utf8_valid("\xc3\xa9", 2), "utf8: 2 bytes");
+	fail += ws_check(ntripws_utf8_valid("\xe2\x82\xac", 3), "utf8: 3 bytes");
+	fail += ws_check(ntripws_utf8_valid("\xf0\x9f\x98\x80", 4), "utf8: 4 bytes");
+	fail += ws_check(ntripws_utf8_valid("\xf4\x8f\xbf\xbf", 4), "utf8: U+10FFFF");
+	fail += ws_check(!ntripws_utf8_valid("\x80", 1), "utf8: continuation byte alone");
+	fail += ws_check(!ntripws_utf8_valid("\xc0\x80", 2), "utf8: overlong 2 bytes");
+	fail += ws_check(!ntripws_utf8_valid("\xc1\xbf", 2), "utf8: overlong 2 bytes (c1)");
+	fail += ws_check(!ntripws_utf8_valid("\xe0\x80\x80", 3), "utf8: overlong 3 bytes");
+	fail += ws_check(!ntripws_utf8_valid("\xf0\x80\x80\x80", 4), "utf8: overlong 4 bytes");
+	fail += ws_check(!ntripws_utf8_valid("\xed\xa0\x80", 3), "utf8: surrogate");
+	fail += ws_check(!ntripws_utf8_valid("\xf4\x90\x80\x80", 4), "utf8: above U+10FFFF");
+	fail += ws_check(!ntripws_utf8_valid("\xe2\x82", 2), "utf8: truncated");
+	fail += ws_check(!ntripws_utf8_valid("\xc3\x28", 2), "utf8: bad continuation");
+	fail += ws_check(!ntripws_utf8_valid("\xff", 1), "utf8: invalid byte");
 	return fail;
 }
 

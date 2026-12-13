@@ -433,6 +433,12 @@ void ntripsrv_readcb(struct bufferevent *bev, void *arg) {
 	if (ntrip_filter_run_input(st) < 0)
 		return;
 
+	/* A WebSocket client we are closing: ignore what it sends. */
+	if (atomic_load_explicit(&st->ws, memory_order_acquire) == WS_CLOSING) {
+		evbuffer_drain(st->input, evbuffer_get_length(st->input));
+		return;
+	}
+
 	if (st->chunk_state == CHUNK_END && evbuffer_get_length(st->input) == 0) {
 		ntrip_set_state(st, NTRIP_FORCE_CLOSE);
 		err = 1;

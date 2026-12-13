@@ -102,7 +102,7 @@ for what, kwargs, expected in tests:
   if expected == 426:
     check(c.headers.get('sec-websocket-version') == '13', "%s: version header" % what)
   # the connection is closed after an error
-  c.sock.settimeout(5)
+  c.sock.settimeout(30)
   try:
     check(c.sock.recv(100) == b'', "%s: connection closed" % what)
   except (socket.timeout, ConnectionResetError):

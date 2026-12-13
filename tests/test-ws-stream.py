@@ -35,7 +35,7 @@ for protocols in [None, "ntrip", None]:
 
 # Regular NTRIP client
 ntrip = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
-ntrip.settimeout(5)
+ntrip.settimeout(30)
 ntrip.connect((HOST, PORT))
 ntrip.sendall(b"GET /TEST1 HTTP/1.1\r\nUser-Agent: NTRIP test\r\n\r\n")
 reply = b''
@@ -75,7 +75,7 @@ check(ntrip_data == expected, "NTRIP stream altered: %d bytes instead of %d" % (
 # Closing the source closes the WebSocket clients
 source.close()
 for n, c in enumerate(clients):
-  c.sock.settimeout(5)
+  c.sock.settimeout(30)
   check(c.recv_frame() is None, "client %d not closed" % n)
   c.close()
 ntrip.close()

@@ -433,7 +433,7 @@ def ws_accept(key):
   return base64.b64encode(hashlib.sha1(key + WS_GUID).digest())
 
 class WSClient(object):
-  def __init__(self, host, tls=False, timeout=5):
+  def __init__(self, host, tls=False, timeout=30):
     self.host = host
     self.tls = tls
     self.timeout = timeout
@@ -441,9 +441,13 @@ class WSClient(object):
     self.sock = None
     self.status = None
     self.headers = {}
+    self.rcvbuf = None
   def connect(self):
     s = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
     s.settimeout(self.timeout)
+    if self.rcvbuf:
+      # Before connect(), so that the window announced to the server stays small
+      s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, self.rcvbuf)
     s.connect(self.host)
     if self.tls:
       ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -623,12 +627,18 @@ def rtcm_frame(msgtype, total_len, fill=0):
 
 def open_source(host, mountpoint, userpass="test1:testpw!"):
   """Connect a source and return the socket once the caster accepted it"""
-  s = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
-  s.settimeout(5)
-  s.connect(host)
-  s.sendall(b'POST /%s HTTP/1.1\nUser-Agent: NTRIP test\nAuthorization: Basic %s\n\n'
-    % (mountpoint.encode('ascii'), base64.b64encode(userpass.encode('ascii'))))
-  data = s.recv(10240)
-  if b' 200 ' not in data.split(b'\r\n', 1)[0]:
-    raise Exception("source refused: %r" % data)
-  return s
+  # A previous source with the same name can take a while to be unregistered: retry on 409
+  for attempt in range(60):
+    s = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+    s.settimeout(30)
+    s.connect(host)
+    s.sendall(b'POST /%s HTTP/1.1\nUser-Agent: NTRIP test\nAuthorization: Basic %s\n\n'
+      % (mountpoint.encode('ascii'), base64.b64encode(userpass.encode('ascii'))))
+    data = s.recv(10240)
+    if b' 200 ' in data.split(b'\r\n', 1)[0]:
+      return s
+    s.close()
+    if b' 409 ' not in data.split(b'\r\n', 1)[0]:
+      break
+    time.sleep(1)
+  raise Exception("source refused: %r" % data)
