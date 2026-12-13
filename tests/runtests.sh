@@ -230,7 +230,12 @@ for caster_args in "${CASTER_ARGS1}" "${CASTER_ARGS2}"; do
 	run ${type} ${PID} test-syncer-node-reload.py
 
 	start ${type} ${caster_args} -c testconfig/caster10.yaml
-	run ${type} ${PID} test-ws-handshake.py test-ws-stream.py test-ws-race.py test-ws-input.py test-ws-slow.py
+	run ${type} ${PID} test-ws-handshake.py test-ws-stream.py test-ws-race.py test-ws-input.py test-ws-slow.py test-ws-wss.py test-ws-timeout.py
+
+	cp -pf testconfig/caster11a.yaml testconfig/caster11.yaml
+	start ${type} ${caster_args} -c testconfig/caster11.yaml
+	chmod 644 testconfig/caster11.yaml
+	run ${type} ${PID} test-ws-reload.py
 
     done
     echo FAILS $nfail
