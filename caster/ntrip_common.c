@@ -18,6 +18,7 @@
 #include "log.h"
 #include "livesource.h"
 #include "ntrip_common.h"
+#include "ntripws.h"
 #include "rtcm.h"
 
 static void ntrip_deferred_free(struct ntrip_state *this, char *orig);
@@ -116,6 +117,9 @@ struct ntrip_state *ntrip_new(struct caster_state *caster, struct bufferevent *b
 	this->content_type = NULL;
 	this->client = 0;
 	atomic_store(&this->use_rtcm_filter, 0);
+	atomic_store(&this->ws, WS_NONE);
+	this->ws_flags = 0;
+	this->ws_key = NULL;
 	atomic_store(&this->rtcm_client_state, NTRIP_RTCM_POS_WAIT);
 	this->node = NULL;
 	this->syncer_id = NULL;
@@ -369,6 +373,7 @@ static void _ntrip_common_free(struct ntrip_state *this) {
 	strfree(this->content_type);
 	strfree((char *)this->user_agent);
 	strfree(this->query_string);
+	strfree(this->ws_key);
 	if (this->rtcm_info != NULL)
 		rtcm_info_decref(this->rtcm_info);
 }
@@ -387,6 +392,9 @@ void ntrip_clear_request(struct ntrip_state *this) {
 	this->user = NULL;
 	this->password = NULL;
 	this->query_string = NULL;
+	this->ws_key = NULL;
+	atomic_store(&this->ws, WS_NONE);
+	this->ws_flags &= NTRIPWS_LISTENER;
 	this->received_keepalive = 0;
 	this->content_length = 0;
 	this->content_done = 0;

@@ -3,7 +3,13 @@
 
 #include <openssl/sha.h>
 
+#include <event2/buffer.h>
+#include <event2/bufferevent.h>
+
 #include "conf.h"
+#include "caster.h"
+#include "ntrip_common.h"
+#include "ntripsrv.h"
 #include "ntripws.h"
 #include "util.h"
 
@@ -202,4 +208,150 @@ size_t ntripws_control_header(unsigned char *hdr, enum ntripws_opcode opcode, si
 	hdr[0] = 0x80 | opcode;
 	hdr[1] = len;
 	return 2;
+}
+
+/*
+ * Handle a request header on a websocket listener.
+ *
+ * Returns 1 if the header was consumed, 0 if the caller should handle it as usual.
+ * Headers are only recorded here: the request is checked by ntripws_request()
+ * once all headers are known.
+ *
+ * Required lock: ntrip_state
+ */
+int ntripws_header(struct ntrip_state *st, struct config *config, const char *key, const char *value) {
+	if (!strcasecmp(key, "upgrade")) {
+		if (ntripws_token_match(value, "websocket"))
+			st->ws_flags |= NTRIPWS_UPGRADE;
+	} else if (!strcasecmp(key, "connection")) {
+		/* Not consumed: the keep-alive token is handled by the caller. */
+		if (ntripws_token_match(value, "upgrade"))
+			st->ws_flags |= NTRIPWS_CONN_UPGRADE;
+	} else if (!strcasecmp(key, "sec-websocket-key")) {
+		if (st->ws_key != NULL) {
+			st->ws_flags |= NTRIPWS_BAD_REQUEST;
+			return 1;
+		}
+		st->ws_key = mystrdup(value);
+		if (st->ws_key == NULL)
+			st->ws_flags |= NTRIPWS_BAD_REQUEST;
+		return 1;
+	} else if (!strcasecmp(key, "sec-websocket-version")) {
+		if (st->ws_flags & NTRIPWS_SAW_VERSION)
+			st->ws_flags |= NTRIPWS_BAD_REQUEST;
+		st->ws_flags |= NTRIPWS_SAW_VERSION;
+		if (!strcmp(value, "13"))
+			st->ws_flags |= NTRIPWS_VERSION13;
+		return 1;
+	} else if (!strcasecmp(key, "sec-websocket-protocol")) {
+		if (ntripws_token_match(value, "ntrip"))
+			st->ws_flags |= NTRIPWS_PROTO_NTRIP;
+		return 1;
+	} else if (!strcasecmp(key, "origin")) {
+		if (config->websocket_allowed_origins_count) {
+			int found = 0;
+			for (int i = 0; i < config->websocket_allowed_origins_count && !found; i++)
+				found = !strcasecmp(value, config->websocket_allowed_origins[i]);
+			if (!found)
+				st->ws_flags |= NTRIPWS_ORIGIN_BAD;
+		}
+		return 1;
+	}
+	return 0;
+}
+
+/*
+ * Check a request received on a websocket listener, once all headers are known.
+ *
+ * A websocket listener only serves the sourcetable (GET /) and WebSocket
+ * streams (GET /mountpoint with an upgrade request). Everything else is refused
+ * so that the /adm section, web roots and sources are not reachable from web pages.
+ *
+ * Returns 0 if the request can be processed, or the HTTP status code of the error reply.
+ * When a stream upgrade is acceptable, the session is moved to the WS_HANDSHAKE state.
+ *
+ * Required lock: ntrip_state
+ */
+int ntripws_request(struct ntrip_state *st, struct evkeyvalq *opt_headers) {
+	const char *method = st->http_args[0];
+	const char *path = st->http_args[1];
+
+	if (strcmp(method, "GET")) {
+		evhttp_add_header(opt_headers, "Allow", "GET");
+		return 405;
+	}
+	if (path == NULL || path[0] != '/')
+		return 400;
+	if (!strcmp(path, "/"))
+		/* Sourcetable, as usual. */
+		return 0;
+	if (!strncmp(path, "/adm/", 5))
+		return 404;
+
+	if (!(st->ws_flags & NTRIPWS_UPGRADE)) {
+		evhttp_add_header(opt_headers, "Upgrade", "websocket");
+		evhttp_add_header(opt_headers, "Sec-WebSocket-Version", "13");
+		return 426;
+	}
+	if ((st->ws_flags & NTRIPWS_BAD_REQUEST) || !(st->ws_flags & NTRIPWS_CONN_UPGRADE)
+	    || strcmp(st->http_args[2], "HTTP/1.1")
+	    || st->chunk_state != CHUNK_NONE || st->content_length)
+		return 400;
+	if (!(st->ws_flags & NTRIPWS_SAW_VERSION))
+		return 400;
+	if (!(st->ws_flags & NTRIPWS_VERSION13)) {
+		evhttp_add_header(opt_headers, "Sec-WebSocket-Version", "13");
+		return 426;
+	}
+	if (st->ws_key == NULL || !ntripws_key_valid(st->ws_key))
+		return 400;
+	if (st->ws_flags & NTRIPWS_ORIGIN_BAD) {
+		ntrip_log(st, LOG_NOTICE, "WebSocket origin refused");
+		return 403;
+	}
+
+	/*
+	 * Not NTRIP1: an unknown mountpoint is an error, not a sourcetable.
+	 * Packets are not sent until the reply is written.
+	 */
+	st->client_version = 2;
+	atomic_store(&st->ws, WS_HANDSHAKE);
+	return 0;
+}
+
+/*
+ * Send the reply to a WebSocket upgrade request, and open the stream.
+ *
+ * Returns 0, or -1 if out of memory.
+ *
+ * Required lock: ntrip_state
+ */
+int ntripws_send_handshake(struct ntrip_state *st, struct evbuffer *output) {
+	char *accept = ntripws_accept_key(st->ws_key);
+	if (accept == NULL)
+		return -1;
+
+	int len = evbuffer_add_printf(output, "HTTP/1.1 101 Switching Protocols\r\n%s"
+		"Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n%s\r\n",
+		server_headers, accept,
+		(st->ws_flags & NTRIPWS_PROTO_NTRIP) ? "Sec-WebSocket-Protocol: ntrip\r\n" : "");
+	strfree(accept);
+	if (len < 0)
+		return -1;
+	st->sent_bytes += len;
+	strfree(st->ws_key);
+	st->ws_key = NULL;
+	ntrip_log(st, LOG_INFO, "WebSocket upgrade");
+	atomic_store_explicit(&st->ws, WS_OPEN, memory_order_release);
+	return 0;
+}
+
+/*
+ * Process data received from a WebSocket client.
+ *
+ * Required lock: ntrip_state
+ */
+int ntripws_input(struct ntrip_state *st) {
+	evbuffer_drain(st->input, evbuffer_get_length(st->input));
+	return 0;
 }

@@ -51,6 +51,16 @@ enum ntrip_chunk_state {
 	CHUNK_END		// finished, ready to be freed
 };
 
+/*
+ * WebSocket state of a client session, see ntripws.c.
+ */
+enum ntrip_ws_state {
+	WS_NONE,		// not a WebSocket session
+	WS_HANDSHAKE,		// upgrade accepted, reply not sent yet: don't send any packet
+	WS_OPEN,		// reply sent, packets are sent as WebSocket frames
+	WS_CLOSING		// Close frame sent or received: don't send anything more
+};
+
 enum ntrip_rtcm_state {
 	NTRIP_RTCM_POS_WAIT,		// Waiting for known RTCM packets 1005 or 1006
 	NTRIP_RTCM_POS_OK		// RTCM position 1005 or 1006 is known
@@ -210,6 +220,9 @@ struct ntrip_state {
 
 	char *query_string;			// HTTP GET query string, if any.
 	_Atomic char use_rtcm_filter;		// Flag: filter outgoing packets by type
+	_Atomic char ws;			// WebSocket state (enum ntrip_ws_state), read without lock by packet_send()
+	unsigned char ws_flags;			// WebSocket handshake flags (NTRIPWS_*)
+	char *ws_key;				// Sec-WebSocket-Key value, until the handshake reply
 
 	/*
 	 * Relevant sourceline if the connection is from a source.

@@ -18,6 +18,7 @@
 #include "http.h"
 #include "jobs.h"
 #include "ntrip_common.h"
+#include "ntripws.h"
 #include "packet.h"
 #include "redistribute.h"
 #include "request.h"
@@ -35,11 +36,13 @@ static struct httpcode httpcodes[] = {
 	{200, "OK"},
 	{400, "Bad Request"},
 	{401, "Unauthorized"},
+	{403, "Forbidden"},
 	{404, "Not Found"},
 	{405, "Method Not Allowed"},
 	{409, "Conflict"},
 	{413, "Content Too Large"},
 	{415, "Unsupported Media Type"},
+	{426, "Upgrade Required"},
 	{431, "Request Header Fields Too Large"},
 	{500, "Internal Server Error"},
 	{501, "Not Implemented"},
@@ -500,7 +503,9 @@ void ntripsrv_readcb(struct bufferevent *bev, void *arg) {
 					err = 400;
 					break;
 				}
-				if (!strcasecmp(key, "host")) {
+				if ((st->ws_flags & NTRIPWS_LISTENER) && ntripws_header(st, config, key, value)) {
+					/* WebSocket handshake header, recorded */
+				} else if (!strcasecmp(key, "host")) {
 					//
 				} else if (!strcasecmp(key, "transfer-encoding")) {
 					if (!strcasecmp(value, "chunked"))
@@ -591,6 +596,8 @@ void ntripsrv_readcb(struct bufferevent *bev, void *arg) {
 					}
 					ntrip_alog(st, "%s %s %s", st->http_args[0], st->http_args[1], st->http_args[2]);
 				}
+				if ((st->ws_flags & NTRIPWS_LISTENER) && (err = ntripws_request(st, &opt_headers)))
+					break;
 				if (!strcmp(st->http_args[0], "GET")) {
 					if (st->http_args[1] == NULL || st->http_args[1][0] != '/') {
 						err = 400;
@@ -602,7 +609,7 @@ void ntripsrv_readcb(struct bufferevent *bev, void *arg) {
 						break;
 					}
 
-					if (config->webroots_count) {
+					if (config->webroots_count && !(st->ws_flags & NTRIPWS_LISTENER)) {
 						if (filesrv(st, st->http_args[1], &err, &opt_headers) >= 0 || err)
 							break;
 					}
@@ -694,7 +701,13 @@ void ntripsrv_readcb(struct bufferevent *bev, void *arg) {
 						err = 503;
 						break;
 					}
-					ntripsrv_send_stream_result_ok(st, output, "gnss/data", NULL);
+					if (atomic_load(&st->ws) == WS_HANDSHAKE) {
+						if (ntripws_send_handshake(st, output) < 0) {
+							err = 503;
+							break;
+						}
+					} else
+						ntripsrv_send_stream_result_ok(st, output, "gnss/data", NULL);
 					ntrip_set_state(st, NTRIP_WAIT_CLIENT_INPUT);
 					atomic_store(&st->rtcm_client_state, st->source_virtual ? NTRIP_RTCM_POS_WAIT : NTRIP_RTCM_POS_OK);
 
@@ -816,6 +829,9 @@ void ntripsrv_readcb(struct bufferevent *bev, void *arg) {
 					break;
 				}
 			}
+		} else if (ntrip_get_state(st) == NTRIP_WAIT_CLIENT_INPUT && atomic_load(&st->ws) != WS_NONE) {
+			ntripws_input(st);
+			break;
 		} else if (ntrip_get_state(st) == NTRIP_WAIT_CLIENT_INPUT) {
 			line = evbuffer_readln(st->input, &len, EVBUFFER_EOL_CRLF);
 			if (line)
@@ -1026,6 +1042,8 @@ void ntripsrv_listener_cb(struct evconnlistener *listener, evutil_socket_t fd,
 	}
 
 	st->ssl = ssl;
+	if (atomic_load(&listener_conf->websocket))
+		st->ws_flags = NTRIPWS_LISTENER;
 	st->bev_close_on_free = 1;
 	st->connection_keepalive = 1;
 	ntrip_set_peeraddr(st, sa, socklen);

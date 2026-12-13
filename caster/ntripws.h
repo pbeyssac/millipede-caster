@@ -3,6 +3,8 @@
 
 #include <stddef.h>
 
+#include <event2/http.h>
+
 /*
  * WebSocket (RFC 6455) support for NTRIP clients.
  */
@@ -33,6 +35,16 @@ enum ntripws_opcode {
 #define NTRIPWS_CLOSE_TOO_BIG		1009
 #define NTRIPWS_CLOSE_INTERNAL		1011
 
+/* Flags in ntrip_state.ws_flags */
+#define NTRIPWS_LISTENER	0x01	// session accepted on a websocket listener
+#define NTRIPWS_UPGRADE		0x02	// Upgrade: websocket received
+#define NTRIPWS_CONN_UPGRADE	0x04	// "upgrade" token in the Connection: header
+#define NTRIPWS_VERSION13	0x08	// Sec-WebSocket-Version: 13
+#define NTRIPWS_SAW_VERSION	0x10	// Sec-WebSocket-Version received
+#define NTRIPWS_PROTO_NTRIP	0x20	// "ntrip" requested in Sec-WebSocket-Protocol
+#define NTRIPWS_BAD_REQUEST	0x40	// duplicate or invalid handshake header
+#define NTRIPWS_ORIGIN_BAD	0x80	// Origin: header not in the allowed list
+
 /*
  * Decoded header of a frame received from a client.
  */
@@ -59,5 +71,15 @@ void ntripws_unmask(char *dst, const unsigned char *src, size_t len, const unsig
 int ntripws_text_valid(const char *s, size_t len);
 int ntripws_close_code_valid(unsigned short code);
 size_t ntripws_control_header(unsigned char *hdr, enum ntripws_opcode opcode, size_t len);
+
+
+struct ntrip_state;
+struct config;
+struct evbuffer;
+
+int ntripws_header(struct ntrip_state *st, struct config *config, const char *key, const char *value);
+int ntripws_request(struct ntrip_state *st, struct evkeyvalq *opt_headers);
+int ntripws_send_handshake(struct ntrip_state *st, struct evbuffer *output);
+int ntripws_input(struct ntrip_state *st);
 
 #endif

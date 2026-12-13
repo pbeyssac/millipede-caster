@@ -5,6 +5,8 @@
 
 #include "ntrip_common.h"
 
+extern const char *server_headers;
+
 enum check_password_result {
 	CHECKPW_MOUNTPOINT_INVALID,
 	CHECKPW_MOUNTPOINT_VALID,

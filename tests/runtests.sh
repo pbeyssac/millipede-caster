@@ -170,6 +170,10 @@ if [ "$excode" != 0 ]; then exit $excode; fi
 rm -f test-caster.log test-access.log
 mkdir ${TMP} errs logs cores 2>/dev/null
 
+# Self-signed certificate for the wss:// tests, never stored in the repository.
+openssl req -x509 -newkey rsa:2048 -nodes -keyout ${TMP}/ws-key.pem -out ${TMP}/ws-cert.pem \
+	-subj /CN=localhost -days 2 >/dev/null 2>&1
+
 totalfail=0
 
 # Unit tests, built with the caster
@@ -224,6 +228,9 @@ for caster_args in "${CASTER_ARGS1}" "${CASTER_ARGS2}"; do
 	cp -pf testconfig/caster9a.yaml testconfig/caster9.yaml
 	start ${type} ${caster_args} -c testconfig/caster9.yaml
 	run ${type} ${PID} test-syncer-node-reload.py
+
+	start ${type} ${caster_args} -c testconfig/caster10.yaml
+	run ${type} ${PID} test-ws-handshake.py
 
     done
     echo FAILS $nfail

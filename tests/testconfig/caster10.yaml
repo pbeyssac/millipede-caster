@@ -1,0 +1,33 @@
+listen:
+  - port:		2110
+    ip:			::1
+    websocket:		true
+  - port:		2111
+    ip:			::1
+  - port:		2112
+    ip:			::1
+    websocket:		true
+    tls:		true
+    tls_full_certificate_chain:	../tmp/ws-cert.pem
+    tls_private_key:	../tmp/ws-key.pem
+
+websocket_allowed_origins:
+  - https://allowed.example
+  - http://localhost:8080
+
+host_auth_file:		host.auth
+source_auth_file:	source.auth
+sourcetable_file:	sourcetable.dat
+access_log:		../test-access.log
+log:			../test-caster.log
+
+ntripsrv_default_write_timeout:	10
+ntripsrv_default_read_timeout:	10
+idle_max_delay:			10
+
+webroots:
+  - uri:		/example-well-known/
+    path:		webroot/
+
+log_level:		EDEBUG
+admin_user:		admin
