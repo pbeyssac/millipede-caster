@@ -29,6 +29,12 @@ struct config_bind {
 	const char *tls_full_certificate_chain;
 	const char *tls_private_key;
 	const char *hostname;
+	/*
+	 * Accept WebSocket upgrade requests from NTRIP clients on this listener.
+	 * A websocket listener serves the sourcetable (GET /) and WebSocket
+	 * streams (GET /mountpoint), and nothing else.
+	 */
+	int websocket;
 };
 
 struct config_proxy {
@@ -187,6 +193,13 @@ struct config {
 	int			trusted_http_proxy_count;
 	struct prefix		*trusted_http_proxy_prefixes;
 	const char		*trusted_http_ip_header;
+
+	/*
+	 * Accepted values of the Origin: header for WebSocket clients.
+	 * Empty list: accept any origin.
+	 */
+	const char		**websocket_allowed_origins;
+	int			websocket_allowed_origins_count;
 
 	/*
 	 * Node list definition

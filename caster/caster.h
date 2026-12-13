@@ -34,6 +34,7 @@ struct listener {
 	struct caster_state *caster;
 
 	int tls;			// is TLS activated?
+	_Atomic int websocket;		// accept WebSocket clients? updated on reload
 	SSL_CTX *ssl_server_ctx;	// TLS context, certs etc.
 	char *hostname;			// hostname for TLS/SNI
 	REFCNT;

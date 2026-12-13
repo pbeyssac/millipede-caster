@@ -67,7 +67,8 @@ static struct config_bind default_config_bind = {
 	.tls = 0,
 	.tls_full_certificate_chain = NULL,
 	.tls_private_key = NULL,
-	.hostname = NULL
+	.hostname = NULL,
+	.websocket = 0
 };
 
 static struct config_proxy default_config_proxy = {
@@ -155,6 +156,8 @@ static const cyaml_schema_field_t bind_fields_schema[] = {
 		"tls_private_key", CYAML_FLAG_POINTER|CYAML_FLAG_OPTIONAL, struct config_bind, tls_private_key, 0, CYAML_UNLIMITED),
 	CYAML_FIELD_STRING_PTR(
 		"hostname", CYAML_FLAG_POINTER|CYAML_FLAG_OPTIONAL, struct config_bind, hostname, 0, CYAML_UNLIMITED),
+	CYAML_FIELD_BOOL(
+		"websocket", CYAML_FLAG_OPTIONAL, struct config_bind, websocket),
 	CYAML_FIELD_END
 };
 
@@ -325,6 +328,10 @@ static const cyaml_schema_value_t trusted_http_proxy_schema = {
 	CYAML_VALUE_STRING(CYAML_FLAG_POINTER, const char *, 0, CYAML_UNLIMITED)
 };
 
+static const cyaml_schema_value_t websocket_allowed_origins_schema = {
+	CYAML_VALUE_STRING(CYAML_FLAG_POINTER, const char *, 0, CYAML_UNLIMITED)
+};
+
 /* CYAML mapping schema fields array for the top level mapping. */
 static const cyaml_schema_field_t top_mapping_schema[] = {
 	CYAML_FIELD_SEQUENCE(
@@ -342,6 +349,9 @@ static const cyaml_schema_field_t top_mapping_schema[] = {
 	CYAML_FIELD_SEQUENCE(
 		"trusted_http_proxy", CYAML_FLAG_POINTER|CYAML_FLAG_OPTIONAL,
 		struct config, trusted_http_proxy, &trusted_http_proxy_schema, 0, CYAML_UNLIMITED),
+	CYAML_FIELD_SEQUENCE(
+		"websocket_allowed_origins", CYAML_FLAG_POINTER|CYAML_FLAG_OPTIONAL,
+		struct config, websocket_allowed_origins, &websocket_allowed_origins_schema, 0, CYAML_UNLIMITED),
 	CYAML_FIELD_STRING_PTR(
 		"trusted_http_ip_header", CYAML_FLAG_POINTER|CYAML_FLAG_OPTIONAL, struct config, trusted_http_ip_header, 0, CYAML_UNLIMITED),
 	CYAML_FIELD_SEQUENCE(
@@ -641,6 +651,9 @@ void config_free(struct config *this) {
 	free(this->threads);
 
 	free((char *)this->trusted_http_proxy);
+	for (int i = 0; i < this->websocket_allowed_origins_count; i++)
+		free((char *)this->websocket_allowed_origins[i]);
+	free((char *)this->websocket_allowed_origins);
 	free((char *)this->trusted_http_ip_header);
 	free((char *)this->syncer_auth);
 	free((char *)this->host_auth_filename);

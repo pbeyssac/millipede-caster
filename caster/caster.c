@@ -562,6 +562,7 @@ static struct listener *listener_new(struct caster_state *this, struct config_bi
 	listener->sockaddr = *sin;
 	listener->caster = this;
 	listener->tls = config->tls;
+	atomic_init(&listener->websocket, config->websocket);
 	listener->ssl_server_ctx = NULL;
 	listener->hostname = NULL;
 	REFCNT_INIT(listener);
@@ -663,6 +664,7 @@ static int caster_reload_listeners(struct caster_state *this,
 					recycled_listener->tls = 0;
 					SSL_CTX_free(recycled_listener->ssl_server_ctx);
 				}
+				atomic_store(&recycled_listener->websocket, config->websocket);
 				logfmt(&this->flog, LOG_INFO, "Reusing listener %s", ip_str_port(&sin, ip, sizeof ip));
 				new_listeners[nlisteners++] = recycled_listener;
 			}
