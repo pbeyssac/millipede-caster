@@ -4,6 +4,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <event2/buffer.h>
+#include <event2/bufferevent.h>
+#include <event2/event.h>
 #include <json-c/json_object.h>
 
 #include "bitfield.h"
@@ -13,7 +16,9 @@
 #include "json.h"
 #include "livesource.h"
 #include "log.h"
+#include "ntrip_common.h"
 #include "ntripws.h"
+#include "packet.h"
 #include "rtcm.h"
 #include "syncer.h"
 #include "util.h"
@@ -1199,6 +1204,53 @@ static int test_ntripws() {
 	return fail;
 }
 
+/*
+ * What packet_send() puts in the output buffer of a session according to its WebSocket state:
+ * nothing before the upgrade reply (WS_HANDSHAKE) and after a Close (WS_CLOSING),
+ * the raw packet for a regular session, a binary frame once the session is open.
+ */
+static int test_packet_send_ws() {
+	int fail = 0;
+	puts("packet_send ws");
+
+	struct event_base *base = event_base_new();
+	struct bufferevent *bev = bufferevent_socket_new(base, -1, 0);
+	struct ntrip_state *st = calloc(1, sizeof *st);
+	struct evbuffer *out = bufferevent_get_output(bev);
+	st->bev = bev;
+	/* No socket here: don't let libevent keep the start of the buffer frozen */
+	evbuffer_unfreeze(out, 1);
+
+	static const struct { int len; enum ntrip_ws_state state; size_t expected; } cases[] = {
+		{ 30, WS_NONE, 30 }, { 30, WS_HANDSHAKE, 0 }, { 30, WS_OPEN, 2+30 }, { 30, WS_CLOSING, 0 },
+		{ 200, WS_NONE, 200 }, { 200, WS_HANDSHAKE, 0 }, { 200, WS_OPEN, 4+200 }, { 200, WS_CLOSING, 0 }
+	};
+	for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
+		struct packet *p = packet_new(cases[i].len);
+		for (int j = 0; j < cases[i].len; j++)
+			p->data[j] = j;
+		atomic_store(&st->ws, cases[i].state);
+		packet_send(p, st, 0);
+		size_t len = evbuffer_get_length(out);
+		fail += ws_check(len == cases[i].expected, "packet_send output length");
+		if (cases[i].state == WS_OPEN && len == cases[i].expected) {
+			const unsigned char *b = evbuffer_pullup(out, len);
+			size_t hlen = len - cases[i].len;
+			fail += ws_check(b[0] == 0x82, "frame: FIN + binary");
+			fail += ws_check(hlen == 2 ? b[1] == cases[i].len : (b[1] == 126 && b[2] == 0 && b[3] == cases[i].len % 256), "frame: length");
+			fail += ws_check(!memcmp(b + hlen, p->data, cases[i].len), "frame: payload");
+		}
+		/* The reference taken by packet_send() is released when the output is drained */
+		evbuffer_drain(out, evbuffer_get_length(out));
+		fail += ws_check(atomic_load(&p->refcnt) == 1, "packet reference released");
+		packet_decref(p);
+	}
+	bufferevent_free(bev);
+	event_base_free(base);
+	free(st);
+	return fail;
+}
+
 int main(int argc, const char **argv) {
 	int fail = 0;
 	const char *test_dir;
@@ -1226,5 +1278,6 @@ int main(int argc, const char **argv) {
 	fail += test_livesource_convert_state();
 	fail += test_livesource_convert_type();
 	fail += test_ntripws();
+	fail += test_packet_send_ws();
 	return fail != 0;
 }

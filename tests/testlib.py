@@ -598,3 +598,37 @@ class WSClient(object):
     except (ConnectionResetError, ssl.SSLError):
       pass
     return got
+
+
+def crc24q(data):
+  crc = 0
+  for b in data:
+    crc ^= b << 16
+    for _ in range(8):
+      crc <<= 1
+      if crc & 0x1000000:
+        crc ^= 0x1864CFB
+  return crc & 0xffffff
+
+def rtcm_frame(msgtype, total_len, fill=0):
+  """Build a valid RTCM3 frame of total_len bytes (6 to 1029) with the given message type"""
+  plen = total_len - 6
+  body = bytes([0xd3, plen >> 8, plen & 0xff])
+  payload = bytearray([fill & 0xff] * plen)
+  if plen >= 2:
+    payload[0] = msgtype >> 4
+    payload[1] = (msgtype & 15) << 4
+  body += bytes(payload)
+  return body + crc24q(body).to_bytes(3, 'big')
+
+def open_source(host, mountpoint, userpass="test1:testpw!"):
+  """Connect a source and return the socket once the caster accepted it"""
+  s = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+  s.settimeout(5)
+  s.connect(host)
+  s.sendall(b'POST /%s HTTP/1.1\nUser-Agent: NTRIP test\nAuthorization: Basic %s\n\n'
+    % (mountpoint.encode('ascii'), base64.b64encode(userpass.encode('ascii'))))
+  data = s.recv(10240)
+  if b' 200 ' not in data.split(b'\r\n', 1)[0]:
+    raise Exception("source refused: %r" % data)
+  return s
