@@ -1,0 +1,22 @@
+listen:
+  - port:		2113
+    ip:			::1
+    websocket:		true
+  - port:		2114
+    ip:			::1
+
+websocket_allowed_origins:
+  - https://a.example
+
+host_auth_file:		host.auth
+source_auth_file:	source.auth
+sourcetable_file:	sourcetable.dat
+access_log:		../test-access.log
+log:			../test-caster.log
+
+ntripsrv_default_write_timeout:	10
+ntripsrv_default_read_timeout:	10
+idle_max_delay:			10
+
+log_level:		EDEBUG
+admin_user:		admin

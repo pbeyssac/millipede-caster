@@ -170,7 +170,17 @@ if [ "$excode" != 0 ]; then exit $excode; fi
 rm -f test-caster.log test-access.log
 mkdir ${TMP} errs logs cores 2>/dev/null
 
+# Self-signed certificate for the wss:// tests, never stored in the repository.
+openssl req -x509 -newkey rsa:2048 -nodes -keyout ${TMP}/ws-key.pem -out ${TMP}/ws-cert.pem \
+	-subj /CN=localhost -days 2 >/dev/null 2>&1
+
 totalfail=0
+
+# Unit tests, built with the caster
+../caster/tests testconfig >${TMP}/unit-tests.out 2>&1 || {
+	echo "${RED}FAIL: unit tests, see ${TMP}/unit-tests.out${NC}"
+	totalfail=`expr $totalfail + 1`
+}
 for caster_args in "${CASTER_ARGS1}" "${CASTER_ARGS2}"; do
     for type in helgrind memcheck normal; do
 	nfail=0
@@ -218,6 +228,14 @@ for caster_args in "${CASTER_ARGS1}" "${CASTER_ARGS2}"; do
 	cp -pf testconfig/caster9a.yaml testconfig/caster9.yaml
 	start ${type} ${caster_args} -c testconfig/caster9.yaml
 	run ${type} ${PID} test-syncer-node-reload.py
+
+	start ${type} ${caster_args} -c testconfig/caster10.yaml
+	run ${type} ${PID} test-ws-handshake.py test-ws-stream.py test-ws-race.py test-ws-input.py test-ws-slow.py test-ws-wss.py test-ws-timeout.py
+
+	cp -pf testconfig/caster11a.yaml testconfig/caster11.yaml
+	start ${type} ${caster_args} -c testconfig/caster11.yaml
+	chmod 644 testconfig/caster11.yaml
+	run ${type} ${PID} test-ws-reload.py
 
     done
     echo FAILS $nfail

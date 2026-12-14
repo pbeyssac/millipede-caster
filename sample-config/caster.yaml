@@ -25,6 +25,25 @@ listen:
 #   tls_private_key:		privkey.pem
 
 #
+# Example configuration for a WebSocket port (ws://, or wss:// if tls is true).
+# A WebSocket listener only serves the sourcetable (GET /) and WebSocket
+# streams (GET /MOUNTPOINT with an Upgrade: websocket header). The /adm
+# section, web roots and sources are not available on such a port.
+#
+# - port:			2102
+#   ip:				::0
+#   websocket:			true
+
+#
+# Optional list of accepted Origin: header values for WebSocket clients.
+# Empty or absent: any origin is accepted. Clients which don't send an
+# Origin: header (non-browser clients) are always accepted.
+#
+#websocket_allowed_origins:
+#  - https://app.example.com
+#  - http://localhost:8080
+
+#
 # Optional caster from which we can get and announce sources.
 #
 # filter_file is optional: it can be used to post-process the imported

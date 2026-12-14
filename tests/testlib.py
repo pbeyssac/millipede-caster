@@ -417,3 +417,228 @@ def admin_get(host, port, uri):
   if not d.startswith(b'HTTP/1.1 200') or b'\r\n\r\n' not in d:
     return None
   return d.split(b'\r\n\r\n', 1)[1]
+
+
+#
+# Minimal WebSocket client (RFC 6455) for the tests, standard library only.
+#
+import hashlib
+import os
+import ssl
+import struct
+
+WS_GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+def ws_accept(key):
+  return base64.b64encode(hashlib.sha1(key + WS_GUID).digest())
+
+class WSClient(object):
+  def __init__(self, host, tls=False, timeout=30):
+    self.host = host
+    self.tls = tls
+    self.timeout = timeout
+    self.buf = b''
+    self.sock = None
+    self.status = None
+    self.headers = {}
+    self.rcvbuf = None
+  def connect(self):
+    s = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+    s.settimeout(self.timeout)
+    if self.rcvbuf:
+      # Before connect(), so that the window announced to the server stays small
+      s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, self.rcvbuf)
+    s.connect(self.host)
+    if self.tls:
+      ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+      ctx.check_hostname = False
+      ctx.verify_mode = ssl.CERT_NONE
+      s = ctx.wrap_socket(s)
+    self.sock = s
+    return self
+  def close(self):
+    if self.sock:
+      try:
+        self.sock.close()
+      except OSError:
+        pass
+      self.sock = None
+  def send_raw(self, data):
+    self.sock.sendall(data)
+  def request(self, path, key=b"dGhlIHNhbXBsZSBub25jZQ==", version=b"13", origin=None, protocols=None,
+      extra=b"", upgrade=True, version_http=b"HTTP/1.1", connection=b"Upgrade"):
+    """Build and send an upgrade request, read the reply headers"""
+    req = b"GET %s %s\r\nHost: localhost\r\nUser-Agent: wstest\r\n" % (path.encode('ascii'), version_http)
+    if upgrade:
+      req += b"Upgrade: websocket\r\n"
+    if connection:
+      req += b"Connection: %s\r\n" % connection
+    if key is not None:
+      req += b"Sec-WebSocket-Key: %s\r\n" % key
+    if version is not None:
+      req += b"Sec-WebSocket-Version: %s\r\n" % version
+    if origin:
+      req += b"Origin: %s\r\n" % origin.encode('ascii')
+    if protocols:
+      req += b"Sec-WebSocket-Protocol: %s\r\n" % protocols.encode('ascii')
+    req += extra + b"\r\n"
+    return self.raw_request(req)
+  def raw_request(self, req):
+    self.send_raw(req)
+    return self.read_reply()
+  def read_reply(self):
+    """Read an HTTP reply head. Returns the status code, or None if the connection was closed.
+    The body (Content-Length) is stored in self.body, leftover bytes stay in self.buf"""
+    while b"\r\n\r\n" not in self.buf:
+      try:
+        data = self.sock.recv(4096)
+      except (ConnectionResetError, socket.timeout):
+        data = b''
+      if data == b'':
+        return None
+      self.buf += data
+    head, self.buf = self.buf.split(b"\r\n\r\n", 1)
+    lines = head.split(b"\r\n")
+    self.status = int(lines[0].split(b' ')[1])
+    self.headers = {}
+    for l in lines[1:]:
+      k, v = l.split(b':', 1)
+      self.headers[k.strip().lower().decode('ascii')] = v.strip().decode('ascii')
+    self.body = b''
+    n = int(self.headers.get('content-length', 0))
+    while len(self.buf) < n:
+      data = self.sock.recv(4096)
+      if data == b'':
+        break
+      self.buf += data
+    self.body, self.buf = self.buf[:n], self.buf[n:]
+    return self.status
+  def handshake(self, path, **kwargs):
+    """Upgrade, check the reply, return True if the connection is open"""
+    r = self.request(path, **kwargs)
+    return r == 101
+  @staticmethod
+  def frame(opcode, payload=b'', fin=True, mask=True, rsv=0, lenmode=None, maskkey=None):
+    b0 = (0x80 if fin else 0) | (rsv << 4) | opcode
+    n = len(payload)
+    m = 0x80 if mask else 0
+    if lenmode == 16 or (lenmode is None and 126 <= n < 65536):
+      hdr = struct.pack('!BBH', b0, m | 126, n)
+    elif lenmode == 64 or (lenmode is None and n >= 65536):
+      hdr = struct.pack('!BBQ', b0, m | 127, n)
+    else:
+      hdr = struct.pack('!BB', b0, m | n)
+    if mask:
+      maskkey = maskkey or os.urandom(4)
+      payload = bytes(b ^ maskkey[i % 4] for i, b in enumerate(payload))
+      return hdr + maskkey + payload
+    return hdr + payload
+  def send_frame(self, opcode, payload=b'', **kwargs):
+    self.send_raw(self.frame(opcode, payload, **kwargs))
+  def send_text(self, text):
+    self.send_frame(1, text.encode('ascii') if isinstance(text, str) else text)
+  def _need(self, n):
+    while len(self.buf) < n:
+      try:
+        data = self.sock.recv(65536)
+      except socket.timeout:
+        return False
+      except (ConnectionResetError, ssl.SSLError):
+        data = b''
+      if data == b'':
+        return False
+      self.buf += data
+    return True
+  def recv_frame(self):
+    """Return (opcode, payload), or None on EOF or timeout"""
+    if not self._need(2):
+      return None
+    b0, b1 = self.buf[0], self.buf[1]
+    n = b1 & 0x7f
+    hl = 2
+    if n == 126:
+      if not self._need(4): return None
+      n = struct.unpack('!H', self.buf[2:4])[0]
+      hl = 4
+    elif n == 127:
+      if not self._need(10): return None
+      n = struct.unpack('!Q', self.buf[2:10])[0]
+      hl = 10
+    if b1 & 0x80 or b0 & 0x70 or not b0 & 0x80:
+      raise Exception("invalid server frame %02x %02x" % (b0, b1))
+    if not self._need(hl + n):
+      return None
+    payload = self.buf[hl:hl+n]
+    self.buf = self.buf[hl+n:]
+    return (b0 & 0x0f, payload)
+  def recv_data(self):
+    """Next data frame, answering nothing; skips nothing. Returns (opcode, payload) or None"""
+    return self.recv_frame()
+  def expect_close(self, code=None):
+    """Read a Close frame (code given or any), then check the TCP connection is closed.
+    Returns the code, or None if no valid Close was received"""
+    while True:
+      f = self.recv_frame()
+      if f is None:
+        return None
+      if f[0] == 8:
+        break
+      if f[0] not in (1, 2, 10):
+        return None
+    if len(f[1]) != 2:
+      return None
+    got = struct.unpack('!H', f[1])[0]
+    if code is not None and got != code:
+      return None
+    # TCP close by the server
+    self.sock.settimeout(self.timeout)
+    try:
+      while True:
+        d = self.sock.recv(4096)
+        if d == b'':
+          break
+    except socket.timeout:
+      return None
+    except (ConnectionResetError, ssl.SSLError):
+      pass
+    return got
+
+
+def crc24q(data):
+  crc = 0
+  for b in data:
+    crc ^= b << 16
+    for _ in range(8):
+      crc <<= 1
+      if crc & 0x1000000:
+        crc ^= 0x1864CFB
+  return crc & 0xffffff
+
+def rtcm_frame(msgtype, total_len, fill=0):
+  """Build a valid RTCM3 frame of total_len bytes (6 to 1029) with the given message type"""
+  plen = total_len - 6
+  body = bytes([0xd3, plen >> 8, plen & 0xff])
+  payload = bytearray([fill & 0xff] * plen)
+  if plen >= 2:
+    payload[0] = msgtype >> 4
+    payload[1] = (msgtype & 15) << 4
+  body += bytes(payload)
+  return body + crc24q(body).to_bytes(3, 'big')
+
+def open_source(host, mountpoint, userpass="test1:testpw!"):
+  """Connect a source and return the socket once the caster accepted it"""
+  # A previous source with the same name can take a while to be unregistered: retry on 409
+  for attempt in range(60):
+    s = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+    s.settimeout(30)
+    s.connect(host)
+    s.sendall(b'POST /%s HTTP/1.1\nUser-Agent: NTRIP test\nAuthorization: Basic %s\n\n'
+      % (mountpoint.encode('ascii'), base64.b64encode(userpass.encode('ascii'))))
+    data = s.recv(10240)
+    if b' 200 ' in data.split(b'\r\n', 1)[0]:
+      return s
+    s.close()
+    if b' 409 ' not in data.split(b'\r\n', 1)[0]:
+      break
+    time.sleep(1)
+  raise Exception("source refused: %r" % data)
